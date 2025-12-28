@@ -24,7 +24,8 @@ android {
         applicationId = "com.hajajprojects.private_assistant_native_only"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // MediaPipe LLM requires a higher minSdk; set to 24 per integration requirements.
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -41,4 +42,15 @@ android {
 
 flutter {
     source = "../.."
+}
+
+// Add native dependencies below. Replace the MediaPipe artifact with the
+// latest official artifact and version from the MediaPipe docs.
+dependencies {
+    // Coroutines for async work on Android side
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1")
+
+    // MediaPipe LLM Inference task (Google AI Edge / MediaPipe GenAI)
+    implementation("com.google.mediapipe:tasks-genai:0.10.27")
 }
