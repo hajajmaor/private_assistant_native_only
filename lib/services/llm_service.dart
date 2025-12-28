@@ -4,6 +4,50 @@ import 'logger_service.dart';
 
 class LlmService {
   static const MethodChannel _channel = MethodChannel('com.hajajprojects.private_assistant/llm');
+  static bool _initialized = false;
+
+  /// Initialize the native model once. Safe to call multiple times.
+  static Future<void> initModel({
+    required String modelPath,
+    String delegateType = 'CPU',
+  }) async {
+    if (_initialized) {
+      LoggerService.d('LlmService.initModel already initialized', {'modelPath': modelPath});
+      return;
+    }
+
+    LoggerService.d('LlmService.initModel calling native init', {'modelPath': modelPath, 'delegateType': delegateType});
+    try {
+      final Map<String, dynamic> args = {
+        'modelPath': modelPath,
+        'delegateType': delegateType,
+      };
+      await _channel.invokeMethod('initModel', args);
+      _initialized = true;
+      LoggerService.i('LlmService.initModel success', {'modelPath': modelPath});
+    } catch (e, st) {
+      LoggerService.e('LlmService.initModel failed', e, st);
+      rethrow;
+    }
+  }
+
+  /// Dispose the native model and free memory.
+  static Future<void> disposeModel() async {
+    if (!_initialized) {
+      LoggerService.d('LlmService.disposeModel called but not initialized');
+      return;
+    }
+
+    LoggerService.d('LlmService.disposeModel calling native dispose');
+    try {
+      await _channel.invokeMethod('disposeModel');
+      _initialized = false;
+      LoggerService.i('LlmService.disposeModel success');
+    } catch (e, st) {
+      LoggerService.e('LlmService.disposeModel failed', e, st);
+      rethrow;
+    }
+  }
 
   static Future<String> generateText({
     required String modelPath,
@@ -13,7 +57,12 @@ class LlmService {
     int topK = 0,
     double topP = 1.0,
     required String promptText,
+    String systemMessage = '',
   }) async {
+    // Ensure native model is initialized on first message
+    if (!_initialized) {
+      await initModel(modelPath: modelPath, delegateType: delegateType);
+    }
     try {
       final Map<String, dynamic> args = {
         'modelPath': modelPath,
@@ -23,6 +72,7 @@ class LlmService {
         'topK': topK,
         'topP': topP,
         'promptText': promptText,
+        'systemMessage': systemMessage,
       };
       final String? result = await _channel.invokeMethod<String>('generateText', args);
       if (result == null) {
@@ -45,6 +95,7 @@ class LlmService {
     int topK = 0,
     double topP = 1.0,
     required String promptText,
+    String systemMessage = '',
     List<String>? imagePaths,
     List<String>? audioPaths,
   }) async {
@@ -61,6 +112,10 @@ class LlmService {
     });
 
     try {
+      // Ensure native model is initialized on first message
+      if (!_initialized) {
+        await initModel(modelPath: modelPath, delegateType: delegateType);
+      }
       final Map<String, dynamic> args = {
         'modelPath': modelPath,
         'delegateType': delegateType,
@@ -69,6 +124,7 @@ class LlmService {
         'topK': topK,
         'topP': topP,
         'promptText': promptText,
+        'systemMessage': systemMessage,
         'imagePaths': imagePaths ?? <String>[],
         'audioPaths': audioPaths ?? <String>[],
       };

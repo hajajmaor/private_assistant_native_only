@@ -37,6 +37,7 @@ class _LlmPageState extends State<LlmPage> {
   final _topKCtl = TextEditingController(text: '0');
   final _topPCtl = TextEditingController(text: '1.0');
   final _promptCtl = TextEditingController();
+  final _systemCtl = TextEditingController(text: 'You are a helpful assistant.');
   String _result = '';
   bool _loading = false;
   List<String> _imagePaths = [];
@@ -107,6 +108,7 @@ class _LlmPageState extends State<LlmPage> {
         topK: topK,
         topP: topP,
         promptText: _promptCtl.text,
+        systemMessage: _systemCtl.text,
         imagePaths: _imagePaths,
         audioPaths: _audioPaths,
       );
@@ -126,6 +128,7 @@ class _LlmPageState extends State<LlmPage> {
     _topKCtl.dispose();
     _topPCtl.dispose();
     _promptCtl.dispose();
+    LlmService.disposeModel();
     super.dispose();
   }
 
@@ -234,6 +237,15 @@ class _LlmPageState extends State<LlmPage> {
                 maxLines: 6,
                 decoration: const InputDecoration(
                   labelText: 'Prompt',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _systemCtl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'System prompt (prefill)',
                   border: OutlineInputBorder(),
                 ),
               ),

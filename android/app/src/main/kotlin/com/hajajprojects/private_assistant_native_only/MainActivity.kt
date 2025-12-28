@@ -17,6 +17,36 @@ class MainActivity : FlutterActivity() {
 
 		MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
 			when (call.method) {
+				"initModel" -> {
+					val args = call.arguments as? Map<String, Any?>
+					if (args == null) {
+						result.error("INVALID_ARGS", "Arguments missing", null)
+						return@setMethodCallHandler
+					}
+
+					CoroutineScope(Dispatchers.IO).launch {
+						try {
+							val modelPath = args["modelPath"] as? String
+							val delegateType = args["delegateType"] as? String ?: "CPU"
+							Log.d("LLM_NATIVE", "initModel called: modelPath=${modelPath}")
+							LlmInferenceService.initModel(applicationContext, modelPath, delegateType)
+							withContext(Dispatchers.Main) { result.success("OK") }
+						} catch (e: Exception) {
+							withContext(Dispatchers.Main) { result.error("INIT_ERROR", e.localizedMessage ?: "Unknown init error", null) }
+						}
+					}
+				}
+				"disposeModel" -> {
+					CoroutineScope(Dispatchers.IO).launch {
+						try {
+							Log.d("LLM_NATIVE", "disposeModel called from Flutter/native bridge")
+							LlmInferenceService.disposeModel()
+							withContext(Dispatchers.Main) { result.success("OK") }
+						} catch (e: Exception) {
+							withContext(Dispatchers.Main) { result.error("DISPOSE_ERROR", e.localizedMessage ?: "Unknown dispose error", null) }
+						}
+					}
+				}
 				"generateText" -> {
 					val args = call.arguments as? Map<String, Any?>
 					if (args == null) {
@@ -49,6 +79,7 @@ class MainActivity : FlutterActivity() {
 								else -> 1.0
 							}
 							val promptText = args["promptText"] as? String ?: ""
+	                            val systemMessage = args["systemMessage"] as? String ?: ""
 
 							val response = LlmInferenceService.generateResponse(
 								applicationContext,
@@ -58,7 +89,8 @@ class MainActivity : FlutterActivity() {
 								temperature,
 								topK,
 								topP,
-								promptText
+								promptText,
+								systemMessage
 							)
 
 							withContext(Dispatchers.Main) {
@@ -103,6 +135,7 @@ class MainActivity : FlutterActivity() {
 								else -> 1.0
 							}
 							val promptText = args["promptText"] as? String ?: ""
+	                            val systemMessage = args["systemMessage"] as? String ?: ""
 							val imagePaths = (args["imagePaths"] as? List<*>)?.mapNotNull { it as? String }
 							val audioPaths = (args["audioPaths"] as? List<*>)?.mapNotNull { it as? String }
 
@@ -118,6 +151,7 @@ class MainActivity : FlutterActivity() {
 								topK,
 								topP,
 								promptText,
+								systemMessage,
 								imagePaths,
 								audioPaths
 							)
@@ -136,5 +170,11 @@ class MainActivity : FlutterActivity() {
 				else -> result.notImplemented()
 			}
 		}
+	}
+
+	override fun onDestroy() {
+		super.onDestroy()
+		Log.d("LLM_NATIVE", "MainActivity.onDestroy: disposing native model")
+		LlmInferenceService.disposeModel()
 	}
 }

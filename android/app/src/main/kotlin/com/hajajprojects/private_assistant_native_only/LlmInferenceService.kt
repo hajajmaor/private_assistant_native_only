@@ -10,11 +10,63 @@ import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import com.hajajprojects.private_assistant_native_only.AudioDecoder.decodeToMonoWav
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+// no-op: coroutine Mutex removed per user's preference
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.MPImage
 
 
 object LlmInferenceService {
+    private var llmInferenceInstance: LlmInference? = null
+    private val instanceLock = Any()
+    // No session mutex — MethodChannel is expected to serialize requests
+
+    suspend fun initModel(context: Context, modelPath: String?, delegateType: String) = withContext(Dispatchers.IO) {
+        if (modelPath.isNullOrEmpty()) {
+            throw IllegalArgumentException("modelPath is required for native init")
+        }
+
+        synchronized(instanceLock) {
+            if (llmInferenceInstance != null) {
+                Log.d("LLM_INFERENCE", "initModel: already initialized")
+                return@withContext
+            }
+
+            try {
+                Log.d("LLM_INFERENCE", "initModel: creating LlmInference instance modelPath=$modelPath delegate=$delegateType")
+                val optionsBuilder = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelPath)
+                    // reserve capacity for vision modality up to 10 images by default
+                    .setMaxNumImages(10)
+                val options = optionsBuilder.build()
+                // create and keep instance
+                llmInferenceInstance = LlmInference.createFromOptions(context, options)
+                Log.d("LLM_INFERENCE", "initModel: instance created")
+            } catch (e: Exception) {
+                Log.e("LLM_INFERENCE", "initModel error", e)
+                throw e
+            }
+        }
+    }
+
+    fun disposeModel() {
+        synchronized(instanceLock) {
+            try {
+                if (llmInferenceInstance != null) {
+                    Log.d("LLM_INFERENCE", "disposeModel: closing instance and freeing resources")
+                    try {
+                        llmInferenceInstance?.close()
+                    } catch (e: Exception) {
+                        Log.e("LLM_INFERENCE", "Error closing llmInferenceInstance", e)
+                    }
+                    llmInferenceInstance = null
+                } else {
+                    Log.d("LLM_INFERENCE", "disposeModel: no instance to dispose")
+                }
+            } catch (e: Exception) {
+                Log.e("LLM_INFERENCE", "disposeModel error", e)
+            }
+        }
+    }
     /**
      * Suspended function to run LLM inference.
      * Replace the placeholder implementation below with MediaPipe LLM initialization
@@ -28,24 +80,33 @@ object LlmInferenceService {
         temperature: Double,
         topK: Int,
         topP: Double,
-        promptText: String
+        promptText: String,
+        systemMessage: String
     ): String = withContext(Dispatchers.IO) {
         if (modelPath.isNullOrEmpty()) {
             throw IllegalArgumentException("modelPath is required for native inference")
         }
         try {
-            val optionsBuilder = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelPath)
-                .setMaxTokens(maxTokens)
-                .setMaxTopK(topK)
-
-            // Additional options (topP, randomSeed, etc.) may be available on the builder.
-            val options = optionsBuilder.build()
-
-            LlmInference.createFromOptions(context, options).use { llmInference ->
-                // Synchronous generation
-                val result = llmInference.generateResponse(promptText)
+            // If we have a persistent instance use it, otherwise create temporarily
+            val instance = synchronized(instanceLock) { llmInferenceInstance }
+            if (instance != null) {
+                Log.d("LLM_INFERENCE", "generateResponse: using persistent instance")
+                val input = if (systemMessage.isNotEmpty()) "${systemMessage}\n${promptText}" else promptText
+                val result = instance.generateResponse(input)
                 return@withContext result.toString()
+            } else {
+                val optionsBuilder = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelPath)
+                    .setMaxTokens(maxTokens)
+                    .setMaxTopK(topK)
+
+                val options = optionsBuilder.build()
+
+                LlmInference.createFromOptions(context, options).use { llmInference ->
+                    val input = if (systemMessage.isNotEmpty()) "${systemMessage}\n${promptText}" else promptText
+                    val result = llmInference.generateResponse(input)
+                    return@withContext result.toString()
+                }
             }
         } catch (e: Exception) {
             throw RuntimeException("LLM inference failed: ${e.localizedMessage}", e)
@@ -62,6 +123,7 @@ object LlmInferenceService {
         topK: Int,
         topP: Double,
         promptText: String,
+        systemMessage: String,
         imagePaths: List<String>?,
         audioPaths: List<String>?
     ): String = withContext(Dispatchers.IO) {
@@ -136,13 +198,64 @@ object LlmInferenceService {
                 )
                 .build()
 
-            LlmInference.createFromOptions(context, inferenceOptions).use { llmInference ->
-                LlmInferenceSession.createFromOptions(llmInference, sessionOptions).use { session ->
-                    if (promptText.isNotEmpty()) session.addQueryChunk(promptText)
-                    mpImages.forEach { session.addImage(it) }
-                    audioBlobs.forEach { session.addAudio(it) }
-                    val result = session.generateResponse()
-                    return@withContext result.toString()
+            val instance = synchronized(instanceLock) { llmInferenceInstance }
+            if (instance != null) {
+                Log.d("LLM_INFERENCE", "generateMultimodal: using persistent instance")
+                try {
+                    LlmInferenceSession.createFromOptions(instance, sessionOptions).use { session ->
+                        if (systemMessage.isNotEmpty()) session.addQueryChunk(systemMessage)
+                        if (promptText.isNotEmpty()) session.addQueryChunk(promptText)
+                        mpImages.forEach { session.addImage(it) }
+                        audioBlobs.forEach { session.addAudio(it) }
+                        val result = session.generateResponse()
+                        return@withContext result.toString()
+                    }
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: ""
+                    if (msg.contains("max_num_images") || msg.contains("maximum number of images") || msg.contains("Image added exceeds")) {
+                        Log.w("LLM_INFERENCE", "Persistent instance lacks image capacity, recreating with image support", e)
+                        // attempt to recreate instance with image support and retry once
+                        synchronized(instanceLock) {
+                            try {
+                                try {
+                                    llmInferenceInstance?.close()
+                                } catch (_: Exception) {}
+                                val optionsBuilderNew = LlmInference.LlmInferenceOptions.builder()
+                                    .setModelPath(modelPath)
+                                    .setMaxNumImages(10)
+                                llmInferenceInstance = LlmInference.createFromOptions(context, optionsBuilderNew.build())
+                                Log.d("LLM_INFERENCE", "Recreated persistent instance with maxNumImages=10")
+                            } catch (re: Exception) {
+                                Log.e("LLM_INFERENCE", "Failed to recreate instance with image support", re)
+                                throw RuntimeException("LLM inference failed: ${re.localizedMessage}", re)
+                            }
+                        }
+
+                        // retry with the new instance
+                        val newInstance = synchronized(instanceLock) { llmInferenceInstance }
+                        if (newInstance != null) {
+                            LlmInferenceSession.createFromOptions(newInstance, sessionOptions).use { session ->
+                                if (promptText.isNotEmpty()) session.addQueryChunk(promptText)
+                                mpImages.forEach { session.addImage(it) }
+                                audioBlobs.forEach { session.addAudio(it) }
+                                val result = session.generateResponse()
+                                return@withContext result.toString()
+                            }
+                        }
+                    }
+
+                    throw e
+                }
+            } else {
+                LlmInference.createFromOptions(context, inferenceOptions).use { llmInference ->
+                    LlmInferenceSession.createFromOptions(llmInference, sessionOptions).use { session ->
+                        if (systemMessage.isNotEmpty()) session.addQueryChunk(systemMessage)
+                        if (promptText.isNotEmpty()) session.addQueryChunk(promptText)
+                        mpImages.forEach { session.addImage(it) }
+                        audioBlobs.forEach { session.addAudio(it) }
+                        val result = session.generateResponse()
+                        return@withContext result.toString()
+                    }
                 }
             }
         } catch (e: Exception) {
