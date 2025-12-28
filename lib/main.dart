@@ -1,6 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
 import 'services/llm_service.dart';
+import 'services/logger_service.dart';
 
 void main() {
   runApp(const MyApp());
@@ -28,22 +31,55 @@ class LlmPage extends StatefulWidget {
 
 class _LlmPageState extends State<LlmPage> {
   String? _modelPath;
-  String _delegate = 'CPU';
-  final _maxTokensCtl = TextEditingController(text: '256');
+  String _delegate = 'GPU';
+  final _maxTokensCtl = TextEditingController(text: '4096');
   final _temperatureCtl = TextEditingController(text: '1.0');
   final _topKCtl = TextEditingController(text: '0');
   final _topPCtl = TextEditingController(text: '1.0');
   final _promptCtl = TextEditingController();
   String _result = '';
   bool _loading = false;
+  List<String> _imagePaths = [];
+  List<String> _audioPaths = [];
 
   Future<void> _pickModel() async {
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.any,
-      allowMultiple: false,
-    );
+    final res = await FilePicker.platform.pickFiles(type: FileType.any, allowMultiple: false);
     if (res != null && res.files.isNotEmpty) {
       setState(() => _modelPath = res.files.first.path);
+    }
+  }
+
+  Future<void> _pickImages() async {
+    try {
+      // final res = await FilePicker.platform.pickFiles(type: FileType.image, allowMultiple: true);
+      // if (res != null && res.files.isNotEmpty) {
+      //   final paths = res.files.map((f) => f.path).whereType<String>().toList();
+      //   setState(() => _imagePaths = paths);
+      //   LoggerService.i('Picked ${paths.length} images');
+      // }
+      final res = await ImagePicker().pickMultiImage(imageQuality: 80, requestFullMetadata: false);
+      if (res.isNotEmpty) {
+        final paths = res.map((e) => e.path).toList();
+        setState(() => _imagePaths = paths);
+        LoggerService.i('Picked ${paths.length} images');
+        return;
+      }
+      LoggerService.i('Picked 1 image from camera');
+    } catch (e, st) {
+      LoggerService.e('Error picking images', e, st);
+    }
+  }
+
+  Future<void> _pickAudioFiles() async {
+    try {
+      final res = await FilePicker.platform.pickFiles(type: FileType.audio, allowMultiple: true);
+      if (res != null && res.files.isNotEmpty) {
+        final paths = res.files.map((f) => f.path).whereType<String>().toList();
+        setState(() => _audioPaths = paths);
+        LoggerService.i('Picked ${paths.length} audio files');
+      }
+    } catch (e, st) {
+      LoggerService.e('Error picking audio files', e, st);
     }
   }
 
@@ -63,7 +99,7 @@ class _LlmPageState extends State<LlmPage> {
       final topK = int.tryParse(_topKCtl.text) ?? 0;
       final topP = double.tryParse(_topPCtl.text) ?? 1.0;
 
-      final response = await LlmService.generateText(
+      final response = await LlmService.generateMultimodal(
         modelPath: _modelPath!,
         delegateType: _delegate,
         maxTokens: maxTokens,
@@ -71,6 +107,8 @@ class _LlmPageState extends State<LlmPage> {
         topK: topK,
         topP: topP,
         promptText: _promptCtl.text,
+        imagePaths: _imagePaths,
+        audioPaths: _audioPaths,
       );
 
       setState(() => _result = response);
@@ -107,40 +145,110 @@ class _LlmPageState extends State<LlmPage> {
                 label: const Text('Pick model file (.task)'),
               ),
               const SizedBox(height: 8),
+              Row(
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: _pickImages,
+                    icon: const Icon(Icons.image),
+                    label: const Text('Pick images'),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('${_imagePaths.length} selected'),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: _pickAudioFiles,
+                    icon: const Icon(Icons.audiotrack),
+                    label: const Text('Pick audio'),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('${_audioPaths.length} selected'),
+                ],
+              ),
+              const Divider(),
               Text(_modelPath ?? 'No model selected'),
               const Divider(),
 
-              Row(children: [
-                const Text('Delegate:'),
-                const SizedBox(width: 12),
-                DropdownButton<String>(
-                  value: _delegate,
-                  items: const [DropdownMenuItem(value: 'CPU', child: Text('CPU')), DropdownMenuItem(value: 'GPU', child: Text('GPU'))],
-                  onChanged: (v) => setState(() => _delegate = v ?? 'CPU'),
-                ),
-              ]),
+              Row(
+                children: [
+                  const Text('Delegate:'),
+                  const SizedBox(width: 12),
+                  DropdownButton<String>(
+                    value: _delegate,
+                    items: const [
+                      DropdownMenuItem(value: 'CPU', child: Text('CPU')),
+                      DropdownMenuItem(value: 'GPU', child: Text('GPU')),
+                    ],
+                    onChanged: (v) => setState(() => _delegate = v ?? 'CPU'),
+                  ),
+                ],
+              ),
 
               const SizedBox(height: 8),
-              Row(children: [
-                Flexible(child: TextField(controller: _maxTokensCtl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'max_tokens'))),
-                const SizedBox(width: 8),
-                Flexible(child: TextField(controller: _temperatureCtl, keyboardType: TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'temperature'))),
-              ]),
+              Row(
+                children: [
+                  Flexible(
+                    child: TextField(
+                      controller: _maxTokensCtl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'max_tokens'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: TextField(
+                      controller: _temperatureCtl,
+                      keyboardType: TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'temperature'),
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
-              Row(children: [
-                Flexible(child: TextField(controller: _topKCtl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'top_k'))),
-                const SizedBox(width: 8),
-                Flexible(child: TextField(controller: _topPCtl, keyboardType: TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'top_p'))),
-              ]),
+              Row(
+                children: [
+                  Flexible(
+                    child: TextField(
+                      controller: _topKCtl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'top_k'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: TextField(
+                      controller: _topPCtl,
+                      keyboardType: TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'top_p'),
+                    ),
+                  ),
+                ],
+              ),
 
               const SizedBox(height: 12),
-              TextField(controller: _promptCtl, maxLines: 6, decoration: const InputDecoration(labelText: 'Prompt', border: OutlineInputBorder())),
+              TextField(
+                controller: _promptCtl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: 'Prompt',
+                  border: OutlineInputBorder(),
+                ),
+              ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
                   onPressed: _loading ? null : _generate,
-                  child: _loading ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Generate'),
+                  child: _loading
+                      ? const SizedBox(
+                          height: 16,
+                          width: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Generate'),
                 ),
               ),
 
@@ -150,7 +258,10 @@ class _LlmPageState extends State<LlmPage> {
               Container(
                 padding: const EdgeInsets.all(12),
                 width: double.infinity,
-                decoration: BoxDecoration(border: Border.all(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.grey.shade300),
+                  borderRadius: BorderRadius.circular(8),
+                ),
                 child: SelectableText(_result.isEmpty ? '<no result yet>' : _result),
               ),
             ],
