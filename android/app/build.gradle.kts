@@ -48,9 +48,12 @@ flutter {
 // latest official artifact and version from the MediaPipe docs.
 dependencies {
     // Coroutines for async work on Android side
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     // MediaPipe LLM Inference task (Google AI Edge / MediaPipe GenAI)
-    implementation("com.google.mediapipe:tasks-genai:0.10.27")
+    implementation("com.google.mediapipe:tasks-genai:0.10.29")
+    // MediaPipe vision and audio task libraries (provide MPImage helpers and audio support)
+    implementation("com.google.mediapipe:tasks-vision:0.20230731")
+    implementation("com.google.mediapipe:tasks-audio:0.20230731")
 }
