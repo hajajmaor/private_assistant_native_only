@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'services/llm_service.dart';
 import 'services/logger_service.dart';
+import 'widgets/audio_recorder_widget.dart';
 
 void main() {
   runApp(const MyApp());
@@ -160,15 +161,28 @@ class _LlmPageState extends State<LlmPage> {
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ElevatedButton.icon(
-                    onPressed: _pickAudioFiles,
-                    icon: const Icon(Icons.audiotrack),
-                    label: const Text('Pick audio'),
+                  Row(
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: _pickAudioFiles,
+                        icon: const Icon(Icons.audiotrack),
+                        label: const Text('Pick audio'),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('${_audioPaths.length} selected'),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Text('${_audioPaths.length} selected'),
+                  const SizedBox(height: 8),
+                  AudioRecorderWidget(
+                    maxSeconds: 10,
+                    onRecorded: (path) {
+                      setState(() => _audioPaths.add(path));
+                      LoggerService.i('Recorded audio saved to $path');
+                    },
+                  ),
                 ],
               ),
               const Divider(),

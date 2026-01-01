@@ -238,5 +238,3 @@ flowchart TD
 - Image and audio files should be validated before passing to native layer (file exists, correct format, size limits)
 - Consider memory management for large image/audio files, especially when multiple files are selected
 - Audio recording should support pause/resume if `record` package supports it
-- File picker should filter by image/audio file types when selecting media files
-- UI should clearly show how many images and audio files are selected
